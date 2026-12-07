@@ -145,7 +145,8 @@ async function doTraceback() {
     // opencode driver 仅当 model 含 / 才透传 -m，故下发 provider 的 model 名（含 / 原样下发，
     // 裸名由后端兜底解析）。
     const overrides: TracebackOverrides = {}
-    const cliWrapper = effectiveCliWrapper(f.runtime, f.cliWrapper)
+    const subscription = sessionFormRef.value?.selectedSubscription
+    const cliWrapper = subscription ? '' : effectiveCliWrapper(f.runtime, f.cliWrapper)
     if (cliWrapper !== undefined) overrides.cli_wrapper = cliWrapper
     if (sessionModelName) overrides.model = sessionModelName
     const providerIndex = sessionFormRef.value?.getSelectedProviderIndex('session')
@@ -166,7 +167,7 @@ async function doTraceback() {
     if (f.prompt) overrides.initial_prompt = f.prompt
     const result: TracebackResult = await traceback(
       props.sessionId, props.checkpoint.checkpoint_id,
-      f.runtime || undefined, overrides,
+      subscription ? 'codex_cli' : f.runtime || undefined, overrides,
     )
     if (result.ok && result.session_id) {
       toast.success('重放会话已启动')

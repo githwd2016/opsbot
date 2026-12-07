@@ -46,6 +46,7 @@ const existingProvider = {
   provider_index: 1,
 }
 type ProviderWithStatus = typeof existingProvider & {
+  type?: string
   status?: string
   reviewer_validation?: any
 }
@@ -92,7 +93,7 @@ beforeEach(() => {
       deletedProvider = url
       return jsonResponse({ ok: true })
     }
-    if (url === '/api/v1/auth/keys') return jsonResponse({ keys: [existingProvider] })
+    if (url === '/api/v1/auth/keys') return jsonResponse({ keys: currentProviders })
     if (url === '/api/v1/auth/test-key' && init?.method === 'POST') {
       testedCandidate = JSON.parse(String(init.body))
       return jsonResponse({
@@ -192,6 +193,35 @@ describe('SettingsModal provider interactions', () => {
     expect(setupState.pendingKey).toEqual({ key: '', model: '', base_url: '', custom_name: '' })
     expect(setupState.pendingRuntime).toBeNull()
     expect(setupState.pendingKeyTestOk).toBe(false)
+  })
+
+  it('tests a subscription without API credentials and preserves it when adding an API provider', async () => {
+    const mounted = await mountSettings()
+    activeWrapper = mounted.wrapper
+    const { setupState } = mounted
+    vi.stubGlobal('$dialog', { info: vi.fn(() => ({ destroy: vi.fn() })), error: vi.fn() })
+    const subscription = { type: 'chatgpt_subscription', runtime: 'codex_cli', model: 'gpt-5.3-codex' }
+    setupState.pendingKey = { ...subscription, key: 'unused', base_url: 'https://unused.test' }
+    await nextTick()
+
+    expect(document.body.querySelector('input[placeholder="API 密钥（必填）"]')).toBeNull()
+    await setupState.testPendingKey()
+    expect(testedCandidate).toEqual(subscription)
+    await setupState.addPendingProviderAndSave()
+    expect(postedKeys).toEqual([expect.objectContaining({ key: 'sk-existing' }), subscription])
+
+    currentProviders = [existingProvider, { ...subscription, key: '', base_url: '', custom_name: '', provider_index: 2 }]
+    await setupState.loadAuth()
+    setupState.pendingKey = { key: 'sk-new', model: 'new-model', base_url: '' }
+    setupState.pendingRuntime = 'claude_cli'
+    await nextTick()
+    await setupState.testPendingKey()
+    await setupState.addPendingProviderAndSave()
+    expect(postedKeys).toEqual([
+      expect.objectContaining({ key: 'sk-existing' }),
+      subscription,
+      { key: 'sk-new', model: 'new-model', runtime: 'claude_cli' },
+    ])
   })
 
   it('rejects a duplicate provider without posting it', async () => {

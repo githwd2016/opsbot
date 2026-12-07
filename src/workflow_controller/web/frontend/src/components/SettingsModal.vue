@@ -390,7 +390,7 @@ async function savePluginConfig(name: string) {
 const dirPicker = ref<InstanceType<typeof DirPicker> | null>(null)
 const browseTarget = ref('')
 
-type ProviderDraft = { key: string, model: string, base_url: string, runtime: string, custom_name?: string, model_catalog_path?: string, provider_index?: number | null }
+type ProviderDraft = { type?: 'api_key' | 'chatgpt_subscription', key: string, model: string, base_url: string, runtime: string, custom_name?: string, model_catalog_path?: string, provider_index?: number | null }
 type PendingProviderDraft = Omit<ProviderDraft, 'runtime'> & { runtime?: string }
 
 // Auth state
@@ -405,6 +405,8 @@ const providerTestingIndex = ref<number | null>(null)
 const pendingKey = ref<PendingProviderDraft>({ key: '', model: '', base_url: '', custom_name: '' })
 // Provider 绑定单一 Worker runtime；真实 driver smoke test 按该值执行。
 const pendingRuntime = ref<string | null>(null)
+const pendingSubscription = computed(() => pendingKey.value.type === 'chatgpt_subscription')
+const pendingWorkerRuntime = computed(() => pendingSubscription.value ? 'codex_cli' : pendingRuntime.value)
 const pendingKeyTested = ref(false)
 const pendingKeyTestOk = ref(false)
 const pendingKeyTesting = ref(false)
@@ -419,7 +421,7 @@ const INVALID_MODEL_CATALOG_ERROR = '请输入合法且包含正确模型名的 
 // 测试通过只对当时那组参数有效：任一待测参数（runtime/密钥/模型/base_url）变动即失效，
 // 确保存进去的就是实际测过的组合。
 watch(
-  [pendingRuntime, () => pendingKey.value.key, () => pendingKey.value.model, () => pendingKey.value.base_url, () => pendingKey.value.model_catalog_path],
+  [pendingSubscription, pendingRuntime, () => pendingKey.value.key, () => pendingKey.value.model, () => pendingKey.value.base_url, () => pendingKey.value.model_catalog_path],
   () => {
     pendingKeyTested.value = false
     pendingKeyTestOk.value = false
@@ -429,7 +431,7 @@ watch(
 )
 
 watch(
-  [pendingRuntime, () => pendingKey.value.model, () => pendingKey.value.base_url],
+  [pendingSubscription, pendingRuntime, () => pendingKey.value.model, () => pendingKey.value.base_url],
   () => {
     modelCatalogStatus.value = 'hidden'
     modelCatalogName.value = ''
@@ -437,22 +439,21 @@ watch(
   },
 )
 
-// 待测参数快照（与 /auth/test-key 请求体一致）。测试期间输入仍可改动：watch 会先清空
-// 状态，旧响应返回时凭快照识别参数已变，丢弃结果而不是把未测过的组合重新放行。
+// 使用请求体识别测试期间改动的配置。
 function pendingKeyTestParams() {
-  return JSON.stringify([
-    pendingKey.value.key.trim(),
-    pendingKey.value.model.trim(),
-    pendingKey.value.base_url.trim(),
-    pendingRuntime.value,
-    pendingModelCatalogPath(),
-  ])
-}
-
-function pendingModelCatalogPath() {
-  return pendingRuntime.value === 'codex_cli'
-    ? pendingKey.value.model_catalog_path?.trim() || ''
-    : ''
+  const model = pendingKey.value.model.trim()
+  if (pendingSubscription.value) {
+    return JSON.stringify({ type: 'chatgpt_subscription', model, runtime: pendingWorkerRuntime.value })
+  }
+  return JSON.stringify({
+    key: pendingKey.value.key.trim(),
+    model,
+    base_url: pendingKey.value.base_url.trim(),
+    runtime: pendingWorkerRuntime.value,
+    model_catalog_path: pendingRuntime.value === 'codex_cli'
+      ? pendingKey.value.model_catalog_path?.trim() || ''
+      : '',
+  })
 }
 
 const pendingSnapshotPath = ref('')
@@ -519,6 +520,15 @@ async function retestProvider(index: number) {
     const result = await response.json().catch(() => ({}))
     if (!response.ok) throw new Error(result.detail || result.error || `HTTP ${response.status}`)
     const workerValid = capabilityValid(result, 'worker')
+    if (authStatus.value.providers?.find((provider: any) => provider.index === index)?.type === 'chatgpt_subscription') {
+      if (workerValid) toast.success('Codex 订阅 Worker 检测通过')
+      else window.$dialog!.error({
+        title: 'Codex 订阅检测失败',
+        content: providerErrorContent(result.worker?.error || result.error || '测试失败'),
+        positiveText: '关闭',
+      })
+      return
+    }
     const reviewerValid = capabilityValid(result, 'reviewer')
     if (workerValid && reviewerValid) {
       toast.success('Worker 与 Reviewer 检测均通过')
@@ -549,13 +559,15 @@ async function retestProvider(index: number) {
     })
   } finally {
     await loadAuth()
+    await checkAuth()
     providerTestingIndex.value = null
   }
 }
 
 async function testPendingKey() {
-  if (!pendingKey.value.key.trim()) { toast.error('请输入密钥'); return }
-  if (!pendingRuntime.value) { toast.error('请选择运行时'); return }
+  if (pendingSubscription.value && !pendingKey.value.model.trim()) { toast.error('请输入订阅模型'); return }
+  if (!pendingSubscription.value && !pendingKey.value.key.trim()) { toast.error('请输入密钥'); return }
+  if (!pendingWorkerRuntime.value) { toast.error('请选择运行时'); return }
   pendingKeyTesting.value = true
   pendingKeyTestError.value = ''
   const testedParams = pendingKeyTestParams()
@@ -573,13 +585,7 @@ async function testPendingKey() {
     const r = await fetch('/api/v1/auth/test-key', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        key: pendingKey.value.key.trim(),
-        model: pendingKey.value.model.trim(),
-        base_url: pendingKey.value.base_url.trim(),
-        runtime: pendingRuntime.value || undefined,
-        model_catalog_path: pendingModelCatalogPath(),
-      })
+      body: testedParams,
     })
     const d = await r.json()
     loadingDialog.destroy()
@@ -587,7 +593,14 @@ async function testPendingKey() {
       toast.warning('待测参数已改动，本次测试结果已忽略，请重新测试')
       return
     }
+    if (!r.ok) throw new Error(d.detail || d.error || `HTTP ${r.status}`)
     pendingKeyTested.value = true
+    if (pendingSubscription.value) {
+      pendingKeyTestOk.value = capabilityValid(d, 'worker')
+      if (pendingKeyTestOk.value) toast.success('Codex 订阅 Worker 检测通过')
+      else throw new Error(d.worker?.error || d.error || '测试失败')
+      return
+    }
     pendingKeyTestOk.value = d.success
     resolvedModelCatalogPath.value = d.model_catalog_path || ''
     if (d.catalog_status) modelCatalogStatus.value = d.catalog_status
@@ -655,8 +668,12 @@ async function testPendingKey() {
 
 // 判断待添加配置是否已存在。
 function pendingProviderExists(entry: ProviderDraft) {
+  if (entry.type === 'chatgpt_subscription') {
+    return authKeys.value.some(provider => provider.type === entry.type)
+  }
   return authKeys.value.some(provider =>
-    provider.key.trim() === entry.key
+    provider.type !== 'chatgpt_subscription'
+    && provider.key.trim() === entry.key
     && provider.model.trim() === entry.model
     && provider.base_url.trim() === entry.base_url
     && provider.runtime.trim() === entry.runtime
@@ -669,6 +686,7 @@ function copyProviderToPending(providerIndex: number) {
   const provider = authKeys.value.find(provider => provider.provider_index === providerIndex)
   if (!provider) return
   pendingKey.value = {
+    type: provider.type,
     key: provider.key,
     model: provider.model,
     base_url: provider.base_url,
@@ -686,12 +704,13 @@ async function addPendingProviderAndSave() {
   const pendingModelName = pendingKey.value.model.trim()
   // 探测出的协议包只留在后端状态中，避免与显式配置混淆。
   const entry: ProviderDraft = {
-    key: pendingKey.value.key.trim(),
+    type: pendingKey.value.type,
+    key: pendingSubscription.value ? '' : pendingKey.value.key.trim(),
     model: pendingModelName,
-    base_url: pendingKey.value.base_url.trim(),
-    runtime: pendingRuntime.value!,
+    base_url: pendingSubscription.value ? '' : pendingKey.value.base_url.trim(),
+    runtime: pendingWorkerRuntime.value!,
       ...(
-        pendingRuntime.value === 'codex_cli'
+        !pendingSubscription.value && pendingRuntime.value === 'codex_cli'
         && resolvedModelCatalogPath.value.trim()
       ) ? { model_catalog_path: resolvedModelCatalogPath.value.trim() } : {},
   }
@@ -758,7 +777,7 @@ async function loadAuth() {
   try {
     const r = await fetch('/api/v1/auth/keys'); const d = await r.json()
     authKeys.value = (d.keys || []).map((k: any) => ({
-      key: k.key || '', model: k.model || '', base_url: k.base_url || '', runtime: k.runtime || '',
+      type: k.type, key: k.key || '', model: k.model || '', base_url: k.base_url || '', runtime: k.runtime || '',
       custom_name: k.custom_name || '',
       ...(k.model_catalog_path ? { model_catalog_path: k.model_catalog_path } : {}),
       provider_index: k.provider_index ?? null,
@@ -797,8 +816,14 @@ async function saveAuthDefaults() {
 
 async function syncKeys(silent: boolean = false) {
   const keys = authKeys.value
-    .filter(e => e.key.trim())
+    .filter(e => e.type === 'chatgpt_subscription' || e.key.trim())
     .map(e => {
+      if (e.type === 'chatgpt_subscription') {
+        return {
+          type: e.type, runtime: 'codex_cli', model: e.model.trim(),
+          ...(e.custom_name?.trim() ? { custom_name: e.custom_name.trim() } : {}),
+        }
+      }
       const entry: Record<string, string> = { key: e.key.trim() }
       if (e.model.trim()) entry.model = e.model.trim()
       if (e.base_url.trim()) entry.base_url = e.base_url.trim()
@@ -818,7 +843,7 @@ async function syncKeys(silent: boolean = false) {
     throw new Error(body.detail || body.error || `HTTP ${response.status}`)
   }
   await loadAuth()
-  if (!silent) { await checkAuth(); toast.success(`已保存 ${keys.length} 个密钥`) }
+  if (!silent) { await checkAuth(); toast.success(`已保存 ${keys.length} 个供应商`) }
 }
 
 // ── Session model state ──────────────────────────────────────────
@@ -872,7 +897,7 @@ const providerColumns: DataTableColumns<any> = [
     width: 230,
     ellipsis: { tooltip: true },
     render(row) {
-      return h('span', { style: 'font-family:monospace;font-size:11px;color:var(--workflow-controller-primary, #034cff)' }, row.base_url || '(默认)')
+      return h('span', { style: 'font-family:monospace;font-size:11px;color:var(--workflow-controller-primary, #034cff)' }, row.type === 'chatgpt_subscription' ? '—' : row.base_url || '(默认)')
     },
   },
   {
@@ -897,12 +922,12 @@ const providerColumns: DataTableColumns<any> = [
     },
   },
   {
-    title: '密钥',
+    title: '认证',
     key: 'key',
     width: 110,
     ellipsis: { tooltip: true },
     render(row) {
-      return h('span', { style: 'font-family:monospace;font-size:12px' }, row.key || '—')
+      return h('span', { style: 'font-family:monospace;font-size:12px' }, row.type === 'chatgpt_subscription' ? 'ChatGPT 订阅' : row.key || '—')
     },
   },
   {
@@ -1167,7 +1192,7 @@ function onDirSelected(path: string) {
         <!-- 模型供应商 -->
         <div v-show="activeSection==='模型供应商'">
           <n-flex vertical :size="16">
-            <p style="font-size:12px;color:var(--workflow-controller-text-muted, #6f6f6f)">管理 API 密钥池。审核和会话模型从 Dashboard 选择使用哪个供应商。</p>
+            <p style="font-size:12px;color:var(--workflow-controller-text-muted, #6f6f6f)">管理 API 密钥和 Codex ChatGPT 订阅。新建会话时可分别选择 Worker 和 Reviewer 供应商。</p>
             <p style="font-size:12px;color:var(--workflow-controller-text-muted, #6f6f6f)">OpenCode 运行时需要模型名带 provider 前缀，如 alibaba-cn/glm-5.2、zhipuai-coding-plan/glm-5.2、deepseek/deepseek-v4-pro。裸模型名会走 opencode 默认 provider。</p>
 
             <n-card title="全局默认设置" size="small" embedded>
@@ -1187,6 +1212,18 @@ function onDirSelected(path: string) {
             <n-card title="添加新供应商" size="small" embedded>
               <n-flex vertical :size="8">
                 <n-select
+                  :value="pendingKey.type || 'api_key'"
+                  :options="[
+                    { label: 'API 密钥', value: 'api_key' },
+                    { label: 'Codex ChatGPT 订阅', value: 'chatgpt_subscription' },
+                  ]"
+                  @update:value="value => pendingKey.type = value"
+                />
+                <p v-if="pendingSubscription" style="font-size:12px">
+                  复用 Opsbot 服务用户的 Codex CLI 登录。默认使用 ~/.codex，也可在启动服务时设置 CODEX_HOME。
+                </p>
+                <n-select
+                  v-if="!pendingSubscription"
                   v-model:value="pendingRuntime"
                   placeholder="Worker 运行时（必选）"
                   :options="[
@@ -1197,16 +1234,17 @@ function onDirSelected(path: string) {
                   ]"
                 />
                 <n-input
+                  v-if="!pendingSubscription"
                   v-model:value="pendingKey.key"
                   type="password"
                   show-password-on="click"
                   placeholder="API 密钥（必填）"
                 />
-                <n-input v-model:value="pendingKey.model" :placeholder="authDefaultModel ? `模型（可选，默认 ${authDefaultModel}）` : '模型（可选，使用默认）'" />
+                <n-input v-model:value="pendingKey.model" :placeholder="pendingSubscription ? '订阅模型 ID（必填）' : authDefaultModel ? `模型（可选，默认 ${authDefaultModel}）` : '模型（可选，使用默认）'" />
                 <n-input v-model:value="pendingKey.custom_name" placeholder="自定义名（可选；模型名已被其他自定义名占用时必填）" />
-                <n-input v-model:value="pendingKey.base_url" :placeholder="authDefaultUrl ? `Base URL（可选，默认 ${authDefaultUrl}）` : 'Base URL（可选，使用默认）'" />
+                <n-input v-if="!pendingSubscription" v-model:value="pendingKey.base_url" :placeholder="authDefaultUrl ? `Base URL（可选，默认 ${authDefaultUrl}）` : 'Base URL（可选，使用默认）'" />
                 <n-alert
-                  v-if="pendingRuntime === 'codex_cli' && modelCatalogStatus !== 'hidden'"
+                  v-if="!pendingSubscription && pendingRuntime === 'codex_cli' && modelCatalogStatus !== 'hidden'"
                   :type="modelCatalogStatus === 'custom_required' || modelCatalogStatus === 'custom_invalid' ? 'warning' : 'info'"
                   :show-icon="false"
                   style="font-size:12px"
@@ -1222,7 +1260,7 @@ function onDirSelected(path: string) {
                           : MODEL_CATALOG_ERROR }}
                 </n-alert>
                 <n-input
-                  v-if="pendingRuntime === 'codex_cli' && showCustomModelCatalog"
+                  v-if="!pendingSubscription && pendingRuntime === 'codex_cli' && showCustomModelCatalog"
                   v-model:value="pendingKey.model_catalog_path"
                   placeholder="第三方 provider 官方 model catalog JSON 绝对路径（必填，支持 ~）"
                 />

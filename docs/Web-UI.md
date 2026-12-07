@@ -427,7 +427,7 @@ Watchdog 是 Workflow Controller 通用能力，三条检测规则各一张卡�
 
 > 注：当 `evaluator` 留空但 `max_iterations > 0` 时，后端默认配 `FeedbackEvaluator`（见 axcor 仓 `workflow_controller/core/orchestrator.py:129`）。
 
-### Providers（API 密钥池管理）
+### Providers（模型供应商管理）
 
 管理 Provider 池。每个 Provider 包含 API 密钥 + 模型 + Base URL + 自定义名（全局唯一的显示名，随 `settings.conf` 条目持久化）。审核模型和会话模型从新建会话弹窗选择 Provider。
 
@@ -441,7 +441,24 @@ Watchdog 是 Workflow Controller 通用能力，三条检测规则各一张卡�
 
 自定义名的存量回填：加载无该字段的 `settings.conf` / `auth_state.json` 时按条目顺序确定性补名——模型名未被占用即取模型名，否则取第一个空闲的 `<模型名>-backup-<N>`（N 从 2 递增）；非 UI 途径（手工编辑 settings.conf、.env 迁移）创建的条目同规则。回填值随加载写入 `auth_state.json`，`settings.conf` 待下一次整池保存时写入，规则确定性保证多次加载结果一致。保存整池时的判定以提交条目为全局域：显式自定义名重复、或模型名已被占用且未提供自定义名，均以 400 拒绝并提示。
 
-Worker 运行时为 `Codex CLI` 时，Provider 测试先做 model catalog preflight：Codex 内置 metadata 已覆盖的 OpenAI/GPT 模型显示「使用 Codex 内置模型 metadata」；Workflow Controller 内置 preset 覆盖的官方第三方 provider 显示「已自动匹配 <provider> 官方 model catalog」；未识别且非内置模型时不启动 Codex smoke test，动态显示 **model catalog JSON** 路径输入框，并提示：**请配置第三方 provider 官方推荐的 model catalog JSON 文件，并将所在绝对路径输入设置中**。自定义路径必须是官方推荐 catalog 文件的绝对路径，允许 `~/path/to/models.json` 并按用户 home 展开；路径不可访问、JSON 非法或当前模型不在 catalog 中时直接失败；Workflow Controller 不按宿主机 `~/.codex` 配置猜测或回退 catalog，避免不同第三方 provider 的 API 与 metadata 错配。内置 preset 会在测试/保存时复制到 Workflow Controller 配置目录，provider 只保存解析后的路径，不保存 JSON 内容。provider 测试和 Codex Worker 调度把该路径作为 invocation payload 的内部 `model_catalog_path` 传给 Codex driver；driver 消费并剥离该字段，把解析结果注入 Codex 的 `model_catalog_json` 配置，全程不进入进程环境。非 Codex runtime 不显示该输入框。
+API 密钥供应商的 Worker 运行时为 `Codex CLI` 时，Provider 测试先做 model catalog preflight：Codex 内置 metadata 已覆盖的 OpenAI/GPT 模型显示「使用 Codex 内置模型 metadata」；Workflow Controller 内置 preset 覆盖的官方第三方 provider 显示「已自动匹配 <provider> 官方 model catalog」；未识别且非内置模型时不启动 Codex smoke test，动态显示 **model catalog JSON** 路径输入框，并提示：**请配置第三方 provider 官方推荐的 model catalog JSON 文件，并将所在绝对路径输入设置中**。自定义路径必须是官方推荐 catalog 文件的绝对路径，允许 `~/path/to/models.json` 并按用户 home 展开；路径不可访问、JSON 非法或当前模型不在 catalog 中时直接失败；Workflow Controller 不按宿主机 `~/.codex` 配置猜测或回退 catalog，避免不同第三方 provider 的 API 与 metadata 错配。内置 preset 会在测试/保存时复制到 Workflow Controller 配置目录，provider 只保存解析后的路径，不保存 JSON 内容。provider 测试和 Codex Worker 调度把该路径作为 invocation payload 的内部 `model_catalog_path` 传给 Codex driver；driver 消费并剥离该字段，把解析结果注入 Codex 的 `model_catalog_json` 配置，全程不进入进程环境。非 Codex runtime 不显示该输入框。
+
+#### Codex ChatGPT 订阅
+
+订阅 Worker 默认复用 Opsbot 服务用户在 `~/.codex` 中的 Codex CLI 登录。如果启动服务时设置了 `CODEX_HOME`，新会话和供应商测试使用该目录。以同一个系统用户和环境执行以下命令。
+
+```bash
+codex login status
+codex login  # 仅在尚未以 ChatGPT 登录时执行
+codex debug models | jq -r '.models[].slug'
+```
+
+无浏览器的主机可执行 `codex login --device-auth`。恢复已有会话时沿用该会话记录的目录。如果希望新会话继续使用旧版独立登录目录，可在启动 Opsbot 时把 `CODEX_HOME` 设为 `<服务配置目录>/codex-subscription`。
+
+在「设置 → 模型供应商 → 添加新供应商」选择「Codex ChatGPT 订阅」，从目录中选择模型 ID，试测通过后保存。每个服务配置目录可保存一个订阅条目。若 CLI 提示 `Model metadata ... not found`，请检查当前 CLI 的目录是否包含所填模型。目录可能来自缓存或 CLI 内置数据，仍需通过试测确认账号可以调用该模型。
+
+新建会话时选择 Codex CLI 和带「ChatGPT 订阅」标记的 Worker 模型。会话直接调用 Codex CLI，转录保存在该会话使用的 Codex 目录中。启用 Reviewer 时请选择单独的 API 供应商。如果会话启动时提示 hooks 未信任，用同一个 `CODEX_HOME` 在项目目录打开 Codex CLI，信任项目并在 `/hooks` 审核所需 hooks。
+
 
 待添加 Provider 的即时测试失败、已有 Provider 的 Worker/Reviewer 检测失败，或 Worker 成功但 Reviewer 不可用时，弹窗展示本次完整脱敏错误；长内容在可滚动的等宽文本区域内换行。已有 Provider 的校验标签悬浮提示（`title`）最多展示前 500 字符。状态文件中的错误统一最多保留 10K 字符。
 
