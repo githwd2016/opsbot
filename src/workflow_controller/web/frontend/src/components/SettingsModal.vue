@@ -1250,6 +1250,8 @@ function onDirSelected(path: string) {
                 />
                 <p v-if="pendingSubscription" style="font-size:12px">
                   复用 Opsbot 服务用户的 Codex CLI 登录。默认使用 ~/.codex，也可在启动服务时设置 CODEX_HOME。
+                  <br>
+                  如果服务主机需要通过代理访问 ChatGPT，请在启动 Opsbot 前设置 HTTP_PROXY 和 HTTPS_PROXY。更改代理后需重启 Opsbot。
                 </p>
                 <n-select
                   v-if="!pendingSubscription"
