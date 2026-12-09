@@ -494,6 +494,19 @@ describe('SettingsModal provider interactions', () => {
     expect(setupState.pendingKeyTestOk).toBe(false)
   })
 
+  it('hides the copy entry for subscription rows (复制必命中已存在)', async () => {
+    const mounted = await mountSettings()
+    activeWrapper = mounted.wrapper
+    const { setupState } = mounted
+
+    const copyColumn = setupState.providerColumns.find((column: any) => column.key === 'copy')
+    expect(copyColumn).toBeTruthy()
+    // 订阅行不渲染复制按钮：每配置目录只允许一条订阅，复制后必然「已存在」
+    expect(copyColumn.render({ type: 'chatgpt_subscription', index: 2 })).toBeNull()
+    // API 密钥行照常提供复制入口
+    expect(copyColumn.render({ type: 'api_key', index: 1 })).toBeTruthy()
+  })
+
   it('deletes the provider matched by provider index', async () => {
     const mounted = await mountSettings()
     activeWrapper = mounted.wrapper

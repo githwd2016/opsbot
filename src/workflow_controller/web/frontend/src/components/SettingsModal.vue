@@ -1012,6 +1012,8 @@ const providerColumns: DataTableColumns<any> = [
     key: 'copy',
     width: 64,
     render(row) {
+      // 订阅每个配置目录只允许一条，复制必命中「已存在」，隐藏复制入口
+      if (row.type === 'chatgpt_subscription') return null
       return h(NButton, { size: 'small', type: 'primary', ghost: true, onClick: (e: Event) => { (e.currentTarget as HTMLElement).blur(); copyProviderToPending(row.index) } }, { default: () => '复制' })
     },
   },
