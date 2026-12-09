@@ -22,6 +22,7 @@ const mockToast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi
 const mockConfirmDelete = vi.fn().mockResolvedValue(true)
 const mockPlugins = ref<any[]>([])
 let postedKeys: unknown | undefined
+let subscriptionSaveBody: unknown
 let testedCandidate: any
 let deletedProvider: string | undefined
 let putConfigBody: any
@@ -75,6 +76,7 @@ function findButton(text: string) {
 beforeEach(() => {
   vi.clearAllMocks()
   postedKeys = undefined
+  subscriptionSaveBody = undefined
   testedCandidate = undefined
   deletedProvider = undefined
   putConfigBody = undefined
@@ -89,6 +91,10 @@ beforeEach(() => {
       if (saveShouldFail) return { ok: false, json: () => Promise.resolve({ detail: '保存失败' }) } as Response
       return jsonResponse({ ok: true })
     }
+    if (url === '/api/v1/auth/save-provider' && init?.method === 'POST') {
+      subscriptionSaveBody = JSON.parse(String(init.body))
+      return jsonResponse({ ok: true })
+    }
     if (url.startsWith('/api/v1/auth/keys/') && init?.method === 'DELETE') {
       deletedProvider = url
       return jsonResponse({ ok: true })
@@ -98,6 +104,7 @@ beforeEach(() => {
       testedCandidate = JSON.parse(String(init.body))
       return jsonResponse({
         success: true,
+        save_token: 'subscription-test-token',
         worker: { status: 'valid' },
         reviewer: { status: 'valid', thinking_mode: 'adaptive' },
       })
@@ -201,14 +208,15 @@ describe('SettingsModal provider interactions', () => {
     const { setupState } = mounted
     vi.stubGlobal('$dialog', { info: vi.fn(() => ({ destroy: vi.fn() })), error: vi.fn() })
     const subscription = { type: 'chatgpt_subscription', runtime: 'codex_cli', model: 'gpt-5.3-codex' }
-    setupState.pendingKey = { ...subscription, key: 'unused', base_url: 'https://unused.test' }
+    setupState.pendingKey = { ...subscription, key: 'unused', base_url: 'https://unused.test', custom_name: 'Codex 订阅' }
     await nextTick()
 
     expect(document.body.querySelector('input[placeholder="API 密钥（必填）"]')).toBeNull()
     await setupState.testPendingKey()
     expect(testedCandidate).toEqual(subscription)
     await setupState.addPendingProviderAndSave()
-    expect(postedKeys).toEqual([expect.objectContaining({ key: 'sk-existing' }), subscription])
+    expect(subscriptionSaveBody).toEqual({ save_token: 'subscription-test-token', custom_name: 'Codex 订阅' })
+    expect(postedKeys).toBeUndefined()
 
     currentProviders = [existingProvider, { ...subscription, key: '', base_url: '', custom_name: '', provider_index: 2 }]
     await setupState.loadAuth()
@@ -222,6 +230,23 @@ describe('SettingsModal provider interactions', () => {
       subscription,
       { key: 'sk-new', model: 'new-model', runtime: 'claude_cli' },
     ])
+  })
+
+  it('requires a new subscription test after changing its model', async () => {
+    const mounted = await mountSettings()
+    activeWrapper = mounted.wrapper
+    const { setupState } = mounted
+    vi.stubGlobal('$dialog', { info: vi.fn(() => ({ destroy: vi.fn() })), error: vi.fn() })
+    setupState.pendingKey = { type: 'chatgpt_subscription', model: 'first-model', key: '', base_url: '' }
+    await nextTick()
+    await setupState.testPendingKey()
+
+    setupState.pendingKey.model = 'second-model'
+    await nextTick()
+    await setupState.addPendingProviderAndSave()
+
+    expect(subscriptionSaveBody).toBeUndefined()
+    expect(findButton('添加并保存')?.disabled).toBe(true)
   })
 
   it('rejects a duplicate provider without posting it', async () => {

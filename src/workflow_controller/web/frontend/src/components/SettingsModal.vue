@@ -409,6 +409,7 @@ const pendingSubscription = computed(() => pendingKey.value.type === 'chatgpt_su
 const pendingWorkerRuntime = computed(() => pendingSubscription.value ? 'codex_cli' : pendingRuntime.value)
 const pendingKeyTested = ref(false)
 const pendingKeyTestOk = ref(false)
+const pendingSubscriptionSaveToken = ref('')
 const pendingKeyTesting = ref(false)
 const pendingKeyTestError = ref('')
 const showCustomModelCatalog = ref(false)
@@ -425,6 +426,7 @@ watch(
   () => {
     pendingKeyTested.value = false
     pendingKeyTestOk.value = false
+    pendingSubscriptionSaveToken.value = ''
     pendingKeyTestError.value = ''
     resolvedModelCatalogPath.value = ''
   },
@@ -569,6 +571,8 @@ async function testPendingKey() {
   if (!pendingSubscription.value && !pendingKey.value.key.trim()) { toast.error('请输入密钥'); return }
   if (!pendingWorkerRuntime.value) { toast.error('请选择运行时'); return }
   pendingKeyTesting.value = true
+  pendingKeyTestOk.value = false
+  pendingSubscriptionSaveToken.value = ''
   pendingKeyTestError.value = ''
   const testedParams = pendingKeyTestParams()
 
@@ -596,9 +600,11 @@ async function testPendingKey() {
     if (!r.ok) throw new Error(d.detail || d.error || `HTTP ${r.status}`)
     pendingKeyTested.value = true
     if (pendingSubscription.value) {
-      pendingKeyTestOk.value = capabilityValid(d, 'worker')
-      if (pendingKeyTestOk.value) toast.success('Codex 订阅 Worker 检测通过')
-      else throw new Error(d.worker?.error || d.error || '测试失败')
+      if (!capabilityValid(d, 'worker')) throw new Error(d.worker?.error || d.error || '测试失败')
+      if (typeof d.save_token !== 'string' || !d.save_token) throw new Error('未收到供应商测试凭证，请重新测试')
+      pendingSubscriptionSaveToken.value = d.save_token
+      pendingKeyTestOk.value = true
+      toast.success('Codex 订阅 Worker 检测通过')
       return
     }
     pendingKeyTestOk.value = d.success
@@ -700,7 +706,10 @@ function copyProviderToPending(providerIndex: number) {
 
 // 写入并保存待添加供应商，失败时回滚本地列表。
 async function addPendingProviderAndSave() {
-  if (!pendingKeyTestOk.value) return
+  if (authSaving.value || !pendingKeyTestOk.value) return
+  const isSubscription = pendingSubscription.value
+  const saveToken = pendingSubscriptionSaveToken.value
+  if (isSubscription && !saveToken) return
   const pendingModelName = pendingKey.value.model.trim()
   // 探测出的协议包只留在后端状态中，避免与显式配置混淆。
   const entry: ProviderDraft = {
@@ -741,8 +750,28 @@ async function addPendingProviderAndSave() {
   const previousKeys = authKeys.value.map(entry => ({ ...entry }))
   authSaving.value = true
   try {
-    authKeys.value.push(entry)
-    await syncKeys(false)
+    if (isSubscription) {
+      const response = await fetch('/api/v1/auth/save-provider', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ save_token: saveToken, custom_name: customName }),
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        if (response.status === 400 && pendingSubscriptionSaveToken.value === saveToken) {
+          pendingSubscriptionSaveToken.value = ''
+          pendingKeyTestOk.value = false
+        }
+        if (response.status === 409) await loadAuth()
+        throw new Error(body.detail || body.error || `HTTP ${response.status}`)
+      }
+      await loadAuth()
+      await checkAuth()
+      toast.success('已保存 Codex ChatGPT 订阅')
+    } else {
+      authKeys.value.push(entry)
+      await syncKeys(false)
+    }
     pendingKey.value = { key: '', model: '', base_url: '', custom_name: '' }
     pendingRuntime.value = null
     pendingKeyTested.value = false
@@ -750,7 +779,7 @@ async function addPendingProviderAndSave() {
     pendingKeyTestError.value = ''
     resolvedModelCatalogPath.value = ''
   } catch (e: any) {
-    authKeys.value = previousKeys
+    if (!isSubscription) authKeys.value = previousKeys
     toast.error(`保存失败: ${e}`)
   } finally { authSaving.value = false }
 }
@@ -1265,7 +1294,7 @@ function onDirSelected(path: string) {
                   placeholder="第三方 provider 官方 model catalog JSON 绝对路径（必填，支持 ~）"
                 />
                 <n-flex :size="8" align="center">
-                  <n-button size="small" :disabled="pendingKeyTesting" @click="testPendingKey">{{ pendingKeyTesting ? '测试中...' : '测试' }}</n-button>
+                  <n-button size="small" :disabled="pendingKeyTesting || authSaving" @click="testPendingKey">{{ pendingKeyTesting ? '测试中...' : '测试' }}</n-button>
                   <n-button size="small" type="primary" :disabled="authSaving || !pendingKeyTestOk || providerTestingIndex !== null" @click="addPendingProviderAndSave">{{ authSaving ? '保存中...' : '添加并保存' }}</n-button>
                 </n-flex>
               </n-flex>
