@@ -718,10 +718,10 @@ async function addPendingProviderAndSave() {
     model: pendingModelName,
     base_url: pendingSubscription.value ? '' : pendingKey.value.base_url.trim(),
     runtime: pendingWorkerRuntime.value!,
-      ...(
-        !pendingSubscription.value && pendingRuntime.value === 'codex_cli'
-        && resolvedModelCatalogPath.value.trim()
-      ) ? { model_catalog_path: resolvedModelCatalogPath.value.trim() } : {},
+    ...(
+      !pendingSubscription.value && pendingRuntime.value === 'codex_cli'
+      && resolvedModelCatalogPath.value.trim()
+    ) ? { model_catalog_path: resolvedModelCatalogPath.value.trim() } : {},
   }
   if (pendingProviderExists(entry)) {
     pendingKey.value = { key: '', model: '', base_url: '', custom_name: '' }
@@ -747,7 +747,7 @@ async function addPendingProviderAndSave() {
     return
   }
   entry.custom_name = customName
-  const previousKeys = authKeys.value.map(entry => ({ ...entry }))
+  let previousKeys: typeof authKeys.value | undefined
   authSaving.value = true
   try {
     if (isSubscription) {
@@ -769,6 +769,7 @@ async function addPendingProviderAndSave() {
       await checkAuth()
       toast.success('已保存 Codex ChatGPT 订阅')
     } else {
+      previousKeys = authKeys.value.map(entry => ({ ...entry }))
       authKeys.value.push(entry)
       await syncKeys(false)
     }
@@ -779,7 +780,7 @@ async function addPendingProviderAndSave() {
     pendingKeyTestError.value = ''
     resolvedModelCatalogPath.value = ''
   } catch (e: any) {
-    if (!isSubscription) authKeys.value = previousKeys
+    if (previousKeys) authKeys.value = previousKeys
     toast.error(`保存失败: ${e}`)
   } finally { authSaving.value = false }
 }
@@ -788,7 +789,10 @@ async function deleteProvider(providerIndex: number) {
   const index = authKeys.value.findIndex(provider => provider.provider_index === providerIndex)
   if (index < 0) return
   const p = authKeys.value[index]
-  if (!await confirmDelete(`${p.custom_name || p.model || '默认模型'} 的密钥`)) return
+  const confirmText = p.type === 'chatgpt_subscription'
+    ? '删除 Codex ChatGPT 订阅'
+    : `${p.custom_name || p.model || '默认模型'} 的密钥`
+  if (!await confirmDelete(confirmText)) return
   try {
     const response = await fetch(`/api/v1/auth/keys/${providerIndex}`, { method: 'DELETE' })
     if (!response.ok) {
@@ -1249,9 +1253,9 @@ function onDirSelected(path: string) {
                   @update:value="value => pendingKey.type = value"
                 />
                 <p v-if="pendingSubscription" style="font-size:12px">
-                  复用 Opsbot 服务用户的 Codex CLI 登录。默认使用 ~/.codex，也可在启动服务时设置 CODEX_HOME。
+                  复用 Workflow Controller 服务用户的 Codex CLI 登录。默认使用 ~/.codex，也可在启动服务时设置 CODEX_HOME。
                   <br>
-                  如果服务主机需要通过代理访问 ChatGPT，请在启动 Opsbot 前设置 HTTP_PROXY 和 HTTPS_PROXY。更改代理后需重启 Opsbot。
+                  如果服务主机需要通过代理访问 ChatGPT，请在启动 Workflow Controller 前设置 HTTP_PROXY 和 HTTPS_PROXY。更改代理后需重启 Workflow Controller。
                 </p>
                 <n-select
                   v-if="!pendingSubscription"

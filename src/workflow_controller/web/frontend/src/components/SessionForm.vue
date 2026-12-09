@@ -47,6 +47,8 @@ const props = defineProps<{
   projectConfigLoaded?: boolean
   // 禁用的 runtime 值（如重放表单禁用 claude_sdk——它不是可重放的来源 runtime）。
   disabledRuntimes?: string[]
+  // 隐藏订阅 Worker：axcor agent-traceback 暂不支持 Codex 源会话重放，重放表单不可选订阅。
+  disableSubscriptions?: boolean
 }>()
 
 const { authState } = useSSE()
@@ -91,6 +93,7 @@ function providerDisplayName(p: any) {
 const workerModelOptions = computed(() =>
   allProviders.value.filter((p: any) => {
     const validation = p.worker_validation || {}
+    if (props.disableSubscriptions && p.type === 'chatgpt_subscription') return false
     return !quotaUnavailable(p) && validation.status === 'valid'
   }).map((p: any) => {
     const mismatch = !!form.value.runtime && p.runtime !== form.value.runtime

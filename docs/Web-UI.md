@@ -445,7 +445,7 @@ API 密钥供应商的 Worker 运行时为 `Codex CLI` 时，Provider 测试先�
 
 #### Codex ChatGPT 订阅
 
-订阅 Worker 默认复用 Opsbot 服务用户在 `~/.codex` 中的 Codex CLI 登录。如果启动服务时设置了 `CODEX_HOME`，新会话和供应商测试使用该目录。以同一个系统用户和环境执行以下命令。
+订阅 Worker 默认复用 Workflow Controller 服务用户在 `~/.codex` 中的 Codex CLI 登录。如果启动服务时设置了 `CODEX_HOME`，新会话和供应商测试使用该目录。以同一个系统用户和环境执行以下命令。
 
 ```bash
 codex login status
@@ -453,7 +453,7 @@ codex login  # 仅在尚未以 ChatGPT 登录时执行
 codex debug models | jq -r '.models[].slug'
 ```
 
-无浏览器的主机可执行 `codex login --device-auth`。恢复已有会话时沿用该会话记录的目录。如果希望新会话继续使用旧版独立登录目录，可在启动 Opsbot 时把 `CODEX_HOME` 设为 `<服务配置目录>/codex-subscription`。
+无浏览器的主机可执行 `codex login --device-auth`。恢复已有会话时沿用该会话记录的目录。如果希望新会话继续使用旧版独立登录目录，可在启动 Workflow Controller 时把 `CODEX_HOME` 设为 `<服务配置目录>/codex-subscription`。
 
 在「设置 → 模型供应商 → 添加新供应商」选择「Codex ChatGPT 订阅」，从目录中选择模型 ID，试测通过后保存。保存使用试测返回的一次性凭证，只添加这条订阅。凭证失效时重新测试。每个服务配置目录可保存一个订阅条目。若 CLI 提示 `Model metadata ... not found`，请检查当前 CLI 的目录是否包含所填模型。目录可能来自缓存或 CLI 内置数据，仍需通过试测确认账号可以调用该模型。
 

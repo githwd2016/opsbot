@@ -272,6 +272,22 @@ async def test_insight_import_codex_missing_rollout_rejected(
     assert "Codex rollout not found" in resp["error"]
 
 
+def test_locate_source_applies_driver_env_over_session_runtime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """会话记录的 runtime 仍走 resolve_runtime：WORKFLOW_CONTROLLER_DRIVER 优先。
+
+    服务设置环境变量覆盖全局 runtime 时，实际 driver 是 Claude，定位也须走
+    claude-jsonl 分支，而不是按会话配置的 codex_cli 查 rollout。
+    """
+    service = _service("codex_cli", "codex_cli", monkeypatch, tmp_path)
+    monkeypatch.setenv("WORKFLOW_CONTROLLER_DRIVER", "claude_cli")
+
+    located = getattr(service, "_locate_source")("s1", verb="insight 导入")
+
+    assert "Claude Code session file not found" in located["error"]
+
+
 @pytest.mark.parametrize("subscription", [False, True])
 async def test_insight_import_codex_without_cpx_prefers_native_rollout(
     monkeypatch,
